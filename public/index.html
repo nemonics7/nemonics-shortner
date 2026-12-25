@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Link Shortener Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; }
+    .container { max-width: 900px; margin: 40px auto; padding: 20px; }
+    h1 { margin-bottom: 20px; color: #38bdf8; }
+    .card { background: #1e293b; border-radius: 12px; padding: 24px; margin-bottom: 20px; }
+    input, button { width: 100%; padding: 12px; margin: 8px 0; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: white; font-size: 16px; }
+    button { background: #38bdf8; color: #0f172a; font-weight: bold; cursor: pointer; border: none; }
+    button:hover { background: #0ea5e9; }
+    .link-item { display: flex; justify-content: space-between; align-items: center; padding: 12px; border-bottom: 1px solid #334155; }
+    .stats { color: #94a3b8; font-size: 14px; }
+    .short-url { color: #38bdf8; font-weight: bold; }
+    .hidden { display: none; }
+    .error { color: #f87171; margin: 10px 0; }
+    .success { color: #4ade80; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>🔗 Link Shortener</h1>
+
+    <div id="login-section" class="card">
+      <h2>Login</h2>
+      <input type="email" id="email" placeholder="Email">
+      <input type="password" id="password" placeholder="Password">
+      <button onclick="login()">Login</button>
+      <div id="login-error" class="error"></div>
+    </div>
+
+    <div id="dashboard" class="hidden">
+      <div class="card">
+        <h2>Create Short Link</h2>
+        <input type="url" id="long-url" placeholder="Paste long URL here">
+        <input type="text" id="custom-code" placeholder="Custom short code (optional)">
+        <button onclick="createLink()">Shorten Link</button>
+        <div id="create-result"></div>
+      </div>
+
+      <div class="card">
+        <h2>Your Links</h2>
+        <div id="links-list"></div>
+      </div>
+
+      <div class="card" id="admin-section" class="hidden">
+        <h2>Admin: Create User Dashboard</h2>
+        <input type="email" id="new-user-email" placeholder="New user email">
+        <input type="password" id="new-user-password" placeholder="Set password">
+        <button onclick="createUser()">Create User</button>
+        <div id="admin-result"></div>
+      </div>
+
+      <button onclick="logout()" style="background:#ef4444;">Logout</button>
+    </div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'YOUR_SUPABASE_URL';
+    const SUPABASE_ANON_KEY = 'YOUR_SUPABASE_ANON_KEY';
+    const API_BASE = 'https://your-worker.your-domain.workers.dev';
+
+    const supabase = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    async function login() {
+      const email = document.getElementById('email').value;
+      const password = document.getElementById('password').value;
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) {
+        document.getElementById('login-error').textContent = error.message;
+        return;
+      }
+      showDashboard();
+    }
+
+    async function showDashboard() {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      document.getElementById('login-section').classList.add('hidden');
+      document.getElementById('dashboard').classList.remove('hidden');
+      loadLinks();
+      if (session.user.email.includes('admin')) {
+        document.getElementById('admin-section').classList.remove('hidden');
+      }
+    }
+
+    async function createLink() {
+      const { data: { session } } = await supabase.auth.getSession();
+      const longUrl = document.getElementById('long-url').value;
+      const customCode = document.getElementById('custom-code').value;
+
+      const res = await fetch(`${API_BASE}/api/links`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${session.access_token}`
+        },
+        body: JSON.stringify({ original_url: longUrl, short_code: customCode || null })
+      });
+      const result = await res.json();
+      const div = document.getElementById('create-result');
+      if (result.success) {
+        div.innerHTML = `<div class="success">Short link: <a href="${result.short_url}" target="_blank" class="short-url">${result.short_url}</a></div>`;
+        loadLinks();
+      } else {
+        div.innerHTML = `<div class="error">${result.error}</div>`;
+      }
+    }
+
+    async function loadLinks() {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch(`${API_BASE}/api/links`, {
+        headers: { 'Authorization': `Bearer ${session.access_token}` }
+      });
+      const links = await res.json();
+      const list = document.getElementById('links-list');
+      list.innerHTML = links.map(link => `
+        <div class="link-item">
+          <div>
+            <div class="short-url">${API_BASE.replace('https://', '')}/${link.short_code}</div>
+            <div style="font-size:12px;color:#94a3b8;">${link.original_url}</div>
+          </div>
+          <div class="stats">
+            Total: ${link.total_clicks} | Unique: ${link.unique_clicks}
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function createUser() {
+      const { data: { session } } = await supabase.auth.getSession();
+      const email = document.getElementById('new-user-email').value;
+      const password = document.getElementById('new-user-password').value;
+      const res = await fetch(`${API_BASE}/api/admin/create-user`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${session.access_token}`
+        },
+        body: JSON.stringify({ email, password })
+      });
+      const result = await res.json();
+      document.getElementById('admin-result').innerHTML = result.success 
+        ? `<div class="success">User created: ${email}</div>` 
+        : `<div class="error">${result.error}</div>`;
+    }
+
+    async function logout() {
+      await supabase.auth.signOut();
+      location.reload();
+    }
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (session) showDashboard();
+    });
+  </script>
+</body>
+</html>
